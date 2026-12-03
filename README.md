@@ -82,7 +82,7 @@ The plugin only connects to the Git servers you configure, and only when you syn
 
 ## Screenshots
 
-_Placeholder: add screenshots for settings UI, file status badges, and sync button in explorer._
+![A GitHub wiki in the Obsidian file explorer, with change badges on edited files and a sync button](docs/screenshot.png)
 
 ## Development
 
@@ -97,3 +97,14 @@ _Placeholder: add screenshots for settings UI, file status badges, and sync butt
 - [ ] Reflect actual git tree state in Obsidian by parsing full `git status --porcelain` output for tracked, untracked, renamed, and deleted paths.
 - [ ] Include deleted files in the tree view as pending deletions until sync, with clear visual status and optional restore action.
 - [ ] Improve repository state refresh to avoid stale indicators after rename/delete operations.
+
+## More by Grzegorz Sierocki
+
+Find all my work at [sierock.com](https://sierock.com/).
+
+- [Equivaleat](https://equivaleat.sierock.com/): find food swaps that fit your allergies and diet
+- [Local Transcriber](https://transcript.sierock.com/): record meetings and transcribe them on your own device
+- [Claude mode for PM](https://github.com/GrzeskoByte/claude-for-PM): plan sprints and delegate work to agents in Claude Code
+- [Claude Gambler](https://github.com/GrzeskoByte/claude-casino): a pixel-art slot machine that spins while Claude works
+- [Claude Work Visualized](https://github.com/GrzeskoByte/claude-work-visualized): a live, animated map of the files Claude works on
+- [OmaGrid](https://github.com/GrzeskoByte/OmaGrid): keyboard-only mouse control for Omarchy (Hyprland)
