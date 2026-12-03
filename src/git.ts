@@ -1,8 +1,5 @@
 import { execFile } from "child_process";
 import { env } from "process";
-import { promisify } from "util";
-
-const execFileAsync = promisify(execFile);
 
 export interface RepositoryChanges {
 	modified: string[];
@@ -11,32 +8,33 @@ export interface RepositoryChanges {
 }
 
 /** Runs git without a shell, so arguments are never interpreted as commands. */
-async function git(args: string[], cwd?: string): Promise<string> {
-	try {
-		const { stdout } = await execFileAsync("git", args, {
-			cwd,
-			// Fail instead of waiting for a password in a terminal nobody sees.
-			env: { ...env, GIT_TERMINAL_PROMPT: "0" },
-			maxBuffer: 16 * 1024 * 1024,
-		});
-		return stdout;
-	} catch (error) {
-		throw new Error(describeGitError(error));
-	}
+function git(args: string[], cwd?: string): Promise<string> {
+	return new Promise((resolve, reject) => {
+		execFile(
+			"git",
+			args,
+			{
+				cwd,
+				// Fail instead of waiting for a password in a terminal nobody sees.
+				env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+				maxBuffer: 16 * 1024 * 1024,
+			},
+			(error, stdout, stderr) => {
+				if (!error) {
+					resolve(stdout);
+				} else if (error.code === "ENOENT") {
+					reject(new Error("Git was not found. Is it installed?"));
+				} else {
+					reject(new Error(describeGitError(stderr || stdout)));
+				}
+			},
+		);
+	});
 }
 
 /** Short error text with any credentials removed from URLs. */
-function describeGitError(error: unknown): string {
-	const { code, stderr, stdout } = error as {
-		code?: unknown;
-		stderr?: string;
-		stdout?: string;
-	};
-	if (code === "ENOENT") return "Git was not found. Is it installed?";
-
-	const lines = (stderr || stdout || "Git command failed.")
-		.trim()
-		.split("\n");
+function describeGitError(output: string): string {
+	const lines = (output || "Git command failed.").trim().split("\n");
 	const line =
 		lines.find((text) => /^(fatal|error):/.test(text)) ??
 		lines[lines.length - 1] ??

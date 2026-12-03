@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import { App, PluginSettingTab, Setting, SettingDefinitionItem } from "obsidian";
 import ObsidianGitlabIntegration from "./main";
 import { parseRepositoryUrl } from "./repository";
 
@@ -23,38 +23,45 @@ export class GitlabWikiSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	display(): void {
-		const {
-			containerEl,
-			plugin: { settings },
-		} = this;
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		const { repositories } = this.plugin.settings;
 
-		containerEl.empty();
-
-		if (settings.repositories.length === 0) {
-			this.createRepositorySetting("", 0);
-		}
-
-		settings.repositories.forEach((repoUrl, index) => {
-			this.createRepositorySetting(repoUrl, index);
-		});
-
-		new Setting(containerEl).addButton((button) =>
-			button.setButtonText("Add repository").onClick(async () => {
-				settings.repositories.push("");
-				await this.plugin.saveSettings();
-				this.display();
-			}),
-		);
+		return [
+			{
+				type: "list",
+				heading: "Repositories",
+				emptyState: "No repositories yet. Add one to clone its wiki.",
+				addItem: {
+					name: "Add repository",
+					action: () => {
+						repositories.push("");
+						void this.saveAndUpdate();
+					},
+				},
+				onDelete: (index) => {
+					repositories.splice(index, 1);
+					void this.saveAndUpdate();
+				},
+				items: repositories.map((url, index) => ({
+					name: `Repository ${index + 1}`,
+					desc: URL_DESCRIPTION,
+					aliases: ["GitLab", "GitHub", "wiki", "URL"],
+					render: (setting) =>
+						this.renderRepository(setting, url, index),
+				})),
+			},
+		];
 	}
 
-	private createRepositorySetting(repoUrl: string, index: number) {
-		const { settings } = this.plugin;
-		let currentUrl = repoUrl;
+	private async saveAndUpdate() {
+		await this.plugin.saveSettings();
+		this.update();
+	}
 
-		const setting = new Setting(this.containerEl).setName(
-			"Repository URL",
-		);
+	private renderRepository(setting: Setting, url: string, index: number) {
+		const { repositories } = this.plugin.settings;
+		let currentUrl = url;
+
 		const validate = (): boolean => {
 			try {
 				if (currentUrl) parseRepositoryUrl(currentUrl);
@@ -71,24 +78,12 @@ export class GitlabWikiSettingTab extends PluginSettingTab {
 			.addText((text) =>
 				text
 					.setPlaceholder("https://gitlab.com/group/project")
-					.setValue(repoUrl)
+					.setValue(url)
 					.onChange(async (value) => {
 						currentUrl = value.trim();
 						// Invalid URLs may contain a token, so they are not saved.
-						settings.repositories[index] = validate()
-							? currentUrl
-							: "";
+						repositories[index] = validate() ? currentUrl : "";
 						await this.plugin.saveSettings();
-					}),
-			)
-			.addButton((button) =>
-				button
-					.setIcon("lucide-trash-2")
-					.setTooltip("Remove repository")
-					.onClick(async () => {
-						settings.repositories.splice(index, 1);
-						await this.plugin.saveSettings();
-						this.display();
 					}),
 			)
 			.addButton((button) =>

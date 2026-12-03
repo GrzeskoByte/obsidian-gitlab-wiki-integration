@@ -19,7 +19,7 @@ import {
 } from "./settings";
 
 export default class ObsidianGitlabWikiIntegration extends Plugin {
-	settings: ObsidianGitlabWikiIntegrationSettings;
+	settings: ObsidianGitlabWikiIntegrationSettings = DEFAULT_SETTINGS;
 	private changesByRepo = new Map<string, RepositoryChanges>();
 	private explorerObserver = createExplorerObserver(() => this.render());
 	private syncing = new Set<string>();

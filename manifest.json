@@ -1,8 +1,8 @@
 {
 	"id": "git-wiki-sync",
 	"name": "Git Wiki Integration",
-	"version": "1.0.1",
-	"minAppVersion": "0.15.0",
+	"version": "1.0.2",
+	"minAppVersion": "1.13.0",
 	"description": "Sync and manage GitLab and GitHub wikis directly from your vault.",
 	"author": "GrzeskoByte",
 	"authorUrl": "https://github.com/GrzeskoByte",

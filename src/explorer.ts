@@ -60,8 +60,9 @@ export function createExplorerObserver(
 		const rowsAdded = mutations.some((mutation) =>
 			Array.from(mutation.addedNodes).some(
 				(node) =>
-					node.instanceOf(HTMLElement) &&
-					node.querySelector(".tree-item-self") !== null,
+					node.nodeType === Node.ELEMENT_NODE &&
+					(node as Element).querySelector(".tree-item-self") !==
+						null,
 			),
 		);
 		if (rowsAdded) onRowsAdded();

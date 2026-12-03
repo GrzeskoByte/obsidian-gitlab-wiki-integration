@@ -31,7 +31,7 @@ This plugin helps you keep documentation in a GitLab or GitHub wiki and edit it 
 ## Usage
 
 1. Open plugin settings.
-2. Add one or more GitLab or GitHub repository URLs.
+2. Select **Add repository** (+) and enter a GitLab or GitHub repository URL.
 3. Select the sync button next to the URL to clone the wiki into your vault.
 4. Edit the Markdown files in the cloned folder.
 5. Use the sync button next to the repository in the file explorer to push your changes.
@@ -62,6 +62,19 @@ If you used version 1.0.0 with a token in the URL, revoke that token. It was sav
 ## Upgrading from 1.0.0
 
 The plugin ID changed to `git-wiki-sync`. Remove the old `obsidian-gitlab-wiki-integration` plugin folder, install the new version and add your repository URLs again. Cloned GitLab wikis in `Gitlab_Repositories` are kept. If you cloned a GitHub wiki with 1.0.0, push your changes first: it is now cloned again into `Github_Repositories`.
+
+## Requirements
+
+- Obsidian 1.13.0 or later on desktop.
+- [Git](https://git-scm.com) installed and available on your `PATH`.
+
+## Running Git on your computer
+
+Obsidian has no Git API, so the plugin starts the `git` program to clone, check and sync your wikis. This is why plugin reviews show a shell execution warning. The plugin:
+
+- Starts only `git`, with fixed commands and without a shell, so text in URLs or file names is never run as a command.
+- Changes wiki files only in `Gitlab_Repositories` and `Github_Repositories` in your vault.
+- Never reads your credentials. Git itself uses your Git configuration, SSH keys and credential helper, which are outside the vault.
 
 ## Network use
 
