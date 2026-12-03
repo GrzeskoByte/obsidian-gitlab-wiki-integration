@@ -1,7 +1,7 @@
 {
-	"id": "obsidian-gitlab-wiki-integration",
-	"name": "Obsidian GitLab Wiki Integration",
+	"id": "git-wiki-sync",
+	"name": "Git Wiki Integration",
 	"author": "GrzeskoByte",
-	"description": "Sync and manage GitLab Wiki repositories directly from Obsidian.",
+	"description": "Sync and manage GitLab and GitHub wikis directly from your vault.",
 	"repo": "GrzeskoByte/obsidian-gitlab-wiki-integration"
 }

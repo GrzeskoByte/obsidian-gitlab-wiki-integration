@@ -1,7 +1,7 @@
 {
 	"name": "obsidian-gitlab-wiki-integration",
-	"version": "1.0.0",
-	"description": "Obsidian plugin for syncing and managing GitLab Wiki repositories directly from your vault.",
+	"version": "1.0.1",
+	"description": "Obsidian plugin for syncing and managing GitLab and GitHub wikis directly from your vault.",
 	"main": "main.js",
 	"type": "module",
 	"author": "GrzeskoByte",

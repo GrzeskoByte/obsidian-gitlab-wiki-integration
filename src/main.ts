@@ -1,301 +1,173 @@
-import { exec } from "child_process";
-import { Notice, Plugin, setIcon } from "obsidian";
-import { promisify } from "util";
+import { FileSystemAdapter, Notice, Plugin } from "obsidian";
+import {
+	clearExplorer,
+	createExplorerObserver,
+	observeExplorer,
+	updateExplorer,
+} from "./explorer";
+import {
+	cloneRepository,
+	getChanges,
+	RepositoryChanges,
+	syncRepository,
+} from "./git";
+import { getRepositories, parseRepositoryUrl } from "./repository";
 import {
 	DEFAULT_SETTINGS,
 	GitlabWikiSettingTab,
 	ObsidianGitlabWikiIntegrationSettings,
 } from "./settings";
 
-const execAsync = promisify(exec);
-
 export default class ObsidianGitlabWikiIntegration extends Plugin {
 	settings: ObsidianGitlabWikiIntegrationSettings;
-	changes: {
-		modified: string[];
-		created: string[];
-		deleted: string[];
-	} = {
-		modified: [],
-		created: [],
-		deleted: [],
+	private changesByRepo = new Map<string, RepositoryChanges>();
+	private explorerObserver = createExplorerObserver(() => this.render());
+	private syncing = new Set<string>();
+	private unloaded = false;
+	private refreshId = 0;
+	private refreshTimer: number | undefined;
+
+	/**
+	 * Refreshes once changes settle. Obsidian's debounce() is not used because
+	 * its timer is lost when the settings window closes while it is waiting.
+	 */
+	private requestRefresh = () => {
+		window.clearTimeout(this.refreshTimer);
+		if (this.unloaded) return;
+		this.refreshTimer = window.setTimeout(() => void this.refresh(), 300);
 	};
 
 	async onload() {
 		await this.loadSettings();
-
 		this.addSettingTab(new GitlabWikiSettingTab(this.app, this));
 
-		this.registerEvent(
-			this.app.vault.on("modify", (file) => {
-				this.iterateRepositores((repoName: string) => {
-					if (repoName) this.checkGitFilesState(repoName);
-				});
-			}),
-		);
-		this.registerEvent(
-			this.app.vault.on("create", (file) => {
-				this.iterateRepositores((repoName: string) => {
-					if (repoName) this.checkGitFilesState(repoName);
-				});
-			}),
-		);
-		this.registerEvent(
-			this.app.vault.on("delete", (file) => {
-				this.iterateRepositores((repoName: string) => {
-					if (repoName) this.checkGitFilesState(repoName);
-				});
-			}),
-		);
-
-		this.registerEvent(
-			this.app.vault.on("rename", (file) => {
-				this.iterateRepositores((repoName: string) => {
-					if (repoName) this.checkGitFilesState(repoName);
-				});
-			}),
-		);
-
-		this.iterateRepositores((repoName: string) => {
-			if (repoName) this.checkGitFilesState(repoName);
+		// Before the layout is ready, "create" fires for every existing file.
+		this.app.workspace.onLayoutReady(() => {
+			if (this.unloaded) return;
+			const { vault, workspace } = this.app;
+			this.registerEvent(vault.on("modify", this.requestRefresh));
+			this.registerEvent(vault.on("create", this.requestRefresh));
+			this.registerEvent(vault.on("delete", this.requestRefresh));
+			this.registerEvent(vault.on("rename", this.requestRefresh));
+			this.registerEvent(
+				workspace.on("layout-change", this.requestRefresh),
+			);
+			this.requestRefresh();
 		});
 	}
 
-	onunload() {}
+	onunload() {
+		this.unloaded = true;
+		window.clearTimeout(this.refreshTimer);
+		this.explorerObserver.disconnect();
+		clearExplorer(this.app);
+	}
 
-	iterateRepositores = (callback: Function) => {
-		if (this.settings.repositories) {
-			this.settings.repositories.forEach((repo) => {
-				const repoUrlSplitted = repo.split("/");
-				const repoName = repoUrlSplitted[
-					repoUrlSplitted.length - 1
-				]?.replace(".git", "");
+	/** Reads the git status of every cloned repository and shows it. */
+	async refresh() {
+		const id = ++this.refreshId;
+		const changesByRepo = new Map<string, RepositoryChanges>();
 
-				if (repoName) callback(repoName);
-			});
-		}
-	};
-
-	checkGitFilesState = async (repoName: string) => {
-		const changes: {
-			modified: string[];
-			created: string[];
-			deleted: string[];
-		} = {
-			modified: [],
-			created: [],
-			deleted: [],
-		};
-
-		try {
-			const repoPath =
-				//@ts-ignore
-				`${this.app.vault.adapter.basePath}/Gitlab_Repositories/${repoName}`.replace(
-					/\\/g,
-					"/",
+		for (const { path } of getRepositories(this.settings.repositories)) {
+			if (!(await this.isCloned(path))) continue;
+			try {
+				changesByRepo.set(
+					path,
+					await getChanges(this.getFullPath(path)),
 				);
-			const res = await execAsync(
-				`git -C "${repoPath}" status --porcelain`,
-			);
-
-			const output = res.stdout.trim();
-			if (output.length === 0) {
-				this.changes = changes;
-				this.updateLeftSidebarElements(this.changes);
-				return;
+			} catch (error) {
+				console.error(`Could not read git status for ${path}`, error);
 			}
-
-			const lines = output.split("\n");
-
-			lines.forEach((line) => {
-				const status = line.slice(0, 2).trim();
-				const filePath = `/${repoName}/${line.slice(2).trim()}`
-					.toLowerCase()
-					// @ts-ignore
-					.replaceAll('"', "");
-
-				if (status.includes("M")) {
-					changes.modified.push(filePath);
-				} else if (status === "A" || status === "??") {
-					changes.created.push(filePath);
-				} else if (status.includes("D") || status.startsWith("R")) {
-					changes.deleted.push(filePath);
-				}
-			});
-		} catch (error) {
-			new Notice(`Could not read git status for ${repoName}.`, 3000);
 		}
 
-		this.changes = changes;
-		this.updateLeftSidebarElements(this.changes);
-	};
+		// Skip outdated results when a newer refresh has started.
+		if (this.unloaded || id !== this.refreshId) return;
+		this.changesByRepo = changesByRepo;
+		observeExplorer(this.app, this.explorerObserver);
+		this.render();
+	}
 
-	updateLeftSidebarElements(changes: typeof this.changes) {
-		const explorer =
-			this.app.workspace.getLeavesOfType("file-explorer")[0]?.view;
-		if (!explorer) return;
-
-		const navContainer = explorer.containerEl.querySelector(
-			".nav-files-container",
+	private render() {
+		updateExplorer(
+			this.app,
+			this.changesByRepo,
+			(path) => void this.sync(path),
 		);
-
-		if (navContainer) {
-			const navItems = navContainer.querySelectorAll(".tree-item-self");
-
-			if (navItems) {
-				navItems.forEach((item) => {
-					if (item.getAttribute("data-path")?.includes(".md")) {
-						const mdFilePath = item
-							.getAttribute("data-path")
-							?.split("Gitlab_Repositories")[1]
-							?.toLowerCase();
-
-						if (mdFilePath) {
-							const isModified =
-								changes.modified.includes(mdFilePath);
-							const isCreated =
-								changes.created.includes(mdFilePath);
-							const isDeleted =
-								changes.deleted.includes(mdFilePath);
-
-							if (isModified) {
-								const statusElement =
-									this.createStatusHTMLElement("M");
-
-								if (!item.querySelector(".custom-status")) {
-									item.appendChild(statusElement);
-								}
-							}
-
-							if (isCreated) {
-								const statusElement =
-									this.createStatusHTMLElement("C");
-
-								if (!item.querySelector(".custom-status")) {
-									item.appendChild(statusElement);
-								}
-							}
-
-							if (isDeleted) {
-								const statusElement =
-									this.createStatusHTMLElement("D");
-
-								if (!item.querySelector(".custom-status")) {
-									item.appendChild(statusElement);
-								}
-							}
-
-							if (!isModified && !isCreated && !isDeleted) {
-								if (item.querySelector(".custom-status")) {
-									item.querySelector(
-										".custom-status",
-									)?.remove();
-								}
-							}
-						}
-					} else {
-						const repositoriesName = this.settings.repositories.map(
-							(repo) =>
-								repo.split("/").pop()?.replace(".git", ""),
-						);
-						const repoName = item
-							.getAttribute("data-path")
-							?.split("/")
-							.pop();
-
-						if (repositoriesName.includes(repoName)) {
-							const statusEl =
-								this.createStatusHTMLElement("Repo");
-
-							item.addClass("gitlab-repo-tree-item");
-
-							if (!item.querySelector(".custom-status")) {
-								item.prepend(statusEl);
-							}
-
-							if (!item.querySelector(".sync-button")) {
-								const syncButton = this.createSyncButton();
-								item.appendChild(syncButton);
-
-								syncButton.addEventListener("click", (e) => {
-									e.stopPropagation();
-									e.preventDefault();
-									this.syncRepository(repoName!);
-								});
-							}
-						}
-					}
-				});
-			}
-		}
 	}
 
-	async syncRepository(repoName: string) {
+	/** Clones the wiki on first use and syncs it afterwards. */
+	async cloneOrSync(url: string) {
 		try {
-			const repoPath =
-				//@ts-ignore
-				`${this.app.vault.adapter.basePath}/Gitlab_Repositories/${repoName}`.replace(
-					/\\/g,
-					"/",
+			const { name, path, isGitHub, wikiUrl } = parseRepositoryUrl(url);
+			const sameName = getRepositories(this.settings.repositories).some(
+				(repo) => repo.path === path && repo.wikiUrl !== wikiUrl,
+			);
+			if (sameName) {
+				throw new Error(
+					`Another configured repository is also named ${name}.`,
 				);
-			const numberOfChanges = Object.entries(this.changes)
-				.map(([key, value]) => value)
-				.flat().length;
+			}
 
-			if (numberOfChanges === 0) {
-				new Notice(
-					`Pulling latest changes for repository ${repoName}...`,
-					3000,
-				);
-				await execAsync(`git -C "${repoPath}" pull`);
-				this.checkGitFilesState(repoName);
+			if (await this.isCloned(path)) {
+				await this.sync(path);
 				return;
 			}
-
-			new Notice(`Syncing repository ${repoName}...`, 3000);
-
-			await execAsync(`git -C "${repoPath}" add .`);
-			(await execAsync(
-				`git -C "${repoPath}" commit -m "update wiki for ${repoName}"`,
-			),
-				await execAsync(`git -C "${repoPath}" push`));
-			await this.checkGitFilesState(repoName);
-			new Notice(`Repository ${repoName} synced successfully!`, 3000);
+			await this.runExclusive(path, async () => {
+				new Notice(`Cloning wiki ${name}...`);
+				await cloneRepository(
+					wikiUrl,
+					this.getFullPath(path),
+					isGitHub,
+				);
+				new Notice(`Wiki ${name} cloned.`);
+			});
 		} catch (error) {
-			new Notice(`Failed to sync repository ${repoName}.`, 3000);
+			new Notice((error as Error).message);
 		}
 	}
 
-	createStatusHTMLElement(status: "M" | "C" | "D" | "Repo") {
-		const statusElement = document.createElement("span");
-		statusElement.textContent = ` (${status})`;
-		statusElement.className = "custom-status";
-
-		switch (status) {
-			case "M":
-				statusElement.addClass("custom-status--modified");
-				break;
-			case "C":
-				statusElement.addClass("custom-status--created");
-				break;
-			case "D":
-				statusElement.addClass("custom-status--deleted");
-				break;
-			case "Repo":
-				statusElement.addClass("custom-status--repo");
-				setIcon(statusElement, "folder-git-2");
-				break;
-		}
-
-		return statusElement;
+	private async sync(path: string) {
+		const name = getName(path);
+		await this.runExclusive(path, async () => {
+			new Notice(`Syncing wiki ${name}...`);
+			const result = await syncRepository(
+				this.getFullPath(path),
+				`update wiki for ${name}`,
+			);
+			new Notice(
+				result === "pushed"
+					? `Changes to ${name} pushed.`
+					: `Latest changes to ${name} pulled.`,
+			);
+		});
 	}
 
-	createSyncButton() {
-		const button = document.createElement("div");
-		button.className = "sync-button";
+	/** Prevents two git operations from running in the same repository. */
+	private async runExclusive(path: string, action: () => Promise<void>) {
+		if (this.syncing.has(path)) return;
+		this.syncing.add(path);
+		try {
+			await action();
+		} catch (error) {
+			new Notice(
+				`Failed to sync ${getName(path)}: ${(error as Error).message}`,
+			);
+		} finally {
+			this.syncing.delete(path);
+			this.requestRefresh();
+		}
+	}
 
-		setIcon(button, "refresh-ccw");
-		return button;
+	private isCloned(path: string): Promise<boolean> {
+		return this.app.vault.adapter.exists(`${path}/.git`);
+	}
+
+	private getFullPath(path: string): string {
+		const { adapter } = this.app.vault;
+		if (!(adapter instanceof FileSystemAdapter)) {
+			throw new Error("This plugin needs a vault on the local disk.");
+		}
+		return adapter.getFullPath(path);
 	}
 
 	async loadSettings() {
@@ -304,9 +176,16 @@ export default class ObsidianGitlabWikiIntegration extends Plugin {
 			DEFAULT_SETTINGS,
 			(await this.loadData()) as Partial<ObsidianGitlabWikiIntegrationSettings>,
 		);
+		// Never share the default array between plugin reloads.
+		this.settings.repositories = [...this.settings.repositories];
 	}
 
 	async saveSettings() {
 		await this.saveData(this.settings);
+		this.requestRefresh();
 	}
+}
+
+function getName(path: string): string {
+	return path.split("/").pop() ?? path;
 }

@@ -1,11 +1,10 @@
 {
-	"id": "obsidian-gitlab-wiki-integration",
-	"name": "Obsidian GitLab Wiki Integration",
-	"version": "1.0.0",
+	"id": "git-wiki-sync",
+	"name": "Git Wiki Integration",
+	"version": "1.0.1",
 	"minAppVersion": "0.15.0",
-	"description": "Integrate your GitLab Wiki with Obsidian, allowing you to sync and manage your wiki content directly from Obsidian.",
+	"description": "Sync and manage GitLab and GitHub wikis directly from your vault.",
 	"author": "GrzeskoByte",
 	"authorUrl": "https://github.com/GrzeskoByte",
-	"main": "main.js",
 	"isDesktopOnly": true
 }

@@ -1,9 +1,6 @@
-import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, PluginSettingTab, Setting } from "obsidian";
 import ObsidianGitlabIntegration from "./main";
-import { exec } from "child_process";
-import { promisify } from "util";
-
-const execAsync = promisify(exec);
+import { parseRepositoryUrl } from "./repository";
 
 export interface ObsidianGitlabWikiIntegrationSettings {
 	gitlabUrl: string;
@@ -14,6 +11,9 @@ export const DEFAULT_SETTINGS: ObsidianGitlabWikiIntegrationSettings = {
 	gitlabUrl: "default",
 	repositories: [],
 };
+
+const URL_DESCRIPTION =
+	"HTTPS or SSH URL of a GitLab or GitHub project. Do not include a username or token.";
 
 export class GitlabWikiSettingTab extends PluginSettingTab {
 	plugin: ObsidianGitlabIntegration;
@@ -32,87 +32,70 @@ export class GitlabWikiSettingTab extends PluginSettingTab {
 		containerEl.empty();
 
 		if (settings.repositories.length === 0) {
-			this.createGitlabUrlSetting("", 0);
+			this.createRepositorySetting("", 0);
 		}
 
 		settings.repositories.forEach((repoUrl, index) => {
-			this.createGitlabUrlSetting(repoUrl, index);
+			this.createRepositorySetting(repoUrl, index);
 		});
 
-		containerEl
-			.createEl("button", { text: "Add repository" })
-			.onClickEvent(() => {
+		new Setting(containerEl).addButton((button) =>
+			button.setButtonText("Add repository").onClick(async () => {
 				settings.repositories.push("");
-				this.plugin.saveSettings();
+				await this.plugin.saveSettings();
 				this.display();
-			});
+			}),
+		);
 	}
 
-	createGitlabUrlSetting(repoUrl: string, index: number) {
-		const {
-			containerEl,
-			plugin: { settings },
-		} = this;
+	private createRepositorySetting(repoUrl: string, index: number) {
+		const { settings } = this.plugin;
+		let currentUrl = repoUrl;
 
-		new Setting(containerEl)
-			.setName("GitLab repository URL")
-			.setDesc("Enter the URL of your GitLab repository")
+		const setting = new Setting(this.containerEl).setName(
+			"Repository URL",
+		);
+		const validate = (): boolean => {
+			try {
+				if (currentUrl) parseRepositoryUrl(currentUrl);
+				setting.setDesc(URL_DESCRIPTION);
+				return true;
+			} catch (error) {
+				setting.setDesc((error as Error).message);
+				return false;
+			}
+		};
+		validate();
+
+		setting
 			.addText((text) =>
 				text
-					.setPlaceholder("Enter your repository URL")
-					.setValue(settings.repositories[index] || "")
+					.setPlaceholder("https://gitlab.com/group/project")
+					.setValue(repoUrl)
 					.onChange(async (value) => {
-						settings.repositories[index] = value;
+						currentUrl = value.trim();
+						// Invalid URLs may contain a token, so they are not saved.
+						settings.repositories[index] = validate()
+							? currentUrl
+							: "";
 						await this.plugin.saveSettings();
 					}),
 			)
-			.addButton((btn) => {
-				btn.setIcon("lucide-trash-2")
+			.addButton((button) =>
+				button
+					.setIcon("lucide-trash-2")
 					.setTooltip("Remove repository")
 					.onClick(async () => {
-						settings.repositories = settings.repositories.filter(
-							(url, i) => i !== index,
-						);
+						settings.repositories.splice(index, 1);
 						await this.plugin.saveSettings();
 						this.display();
-					});
-			})
-			.addButton((btn) =>
-				btn
+					}),
+			)
+			.addButton((button) =>
+				button
 					.setIcon("lucide-refresh-cw")
 					.setTooltip("Sync repository")
-					.onClick(async () => {
-						this.syncRepository(index, "Gitlab_Repositories");
-						new Notice("Syncing with GitLab wiki...");
-					}),
+					.onClick(() => this.plugin.cloneOrSync(currentUrl)),
 			);
 	}
-
-	syncRepository = async (index: number, folder: string) => {
-		const repoUrl = this.plugin.settings.repositories[index];
-
-		if (!repoUrl) {
-			new Notice("Repository URL is empty!");
-			return;
-		}
-
-		// @ts-ignore
-		const vaultPath = this.app.vault.adapter.basePath;
-		const target = `${vaultPath.replace(/\\/g, "/")}/${folder}`;
-		const urlParts = repoUrl.split("/");
-		const repoName = urlParts[urlParts.length - 1]?.replace(".git", "");
-
-		urlParts[urlParts.length - 1] =
-			urlParts[urlParts.length - 1]?.replace(".git", "") + ".wiki.git";
-
-		try {
-			await execAsync(
-				`git clone ${urlParts.join("/")} "${target}/${repoName}"`,
-			);
-
-			new Notice(`Repository ${repoName} synced successfully!`);
-		} catch (err: any) {
-			new Notice(`Failed to sync repository ${repoName}: ${err.message}`);
-		}
-	};
 }
